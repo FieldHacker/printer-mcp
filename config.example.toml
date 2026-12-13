@@ -1,0 +1,17 @@
+# Copy to config.toml and fill in. Keep config.toml private.
+# Changes are picked up automatically; no restart needed.
+# On the A1: Settings > WLAN shows the IP and Access Code; Settings > Device shows the serial.
+# If the A1's IP changes, the server finds it again by serial and updates `host` here itself.
+[printers.a1]
+type = "bambu"
+host = "192.168.1.50"
+serial = "03919A000000000"
+access_code = "12345678"
+
+[printers.ender]
+type = "octoprint"
+url = "http://192.168.1.60"
+api_key = "..."          # Application Key: get one with  python server.py --octoprint-key ender
+# fallback_urls = ["http://octopi.local"]   # tried if the main address stops answering
+# filament = { material = "PLA", color = "#FFFFFF" }   # optional, OctoPrint can't detect it
+# OctoPrint camera (optional): snapshot_url = "http://<pi>/webcam/?action=snapshot". Bambu cameras need no setting.

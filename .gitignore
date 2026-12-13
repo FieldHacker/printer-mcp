@@ -1,0 +1,6 @@
+config.toml
+config.toml.bak*
+.venv/
+__pycache__/
+snapshot-*.jpg
+backup-*/

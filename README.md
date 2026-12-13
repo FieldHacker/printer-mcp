@@ -1,0 +1,83 @@
+# printer-mcp
+
+An [MCP](https://modelcontextprotocol.io) server that lets AI assistants (Claude, ChatGPT, Codex, or any MCP client) check on and run the 3D printers on your local network.
+
+Supported printers:
+
+- **Bambu Lab** (tested on the A1) over LAN: MQTT for status and commands, FTPS for files. Finds the printer again by serial number if its IP changes.
+- **OctoPrint** (any printer it drives, such as Creality Enders), including several OctoPrint instances on one Pi.
+
+## What the AI can do
+
+| Tool | What it does |
+| --- | --- |
+| `list_printers`, `check_printers` | List printers and health-check them all at once |
+| `printer_status` | State, job, progress, time left, layer, temperatures |
+| `loaded_filaments` | AMS slots and external spool: material, color, amount left |
+| `inspect_file` | Plates and filaments a sliced `.3mf` needs |
+| `camera_snapshot` | A photo from the printer camera, so the AI can see the bed |
+| `list_printer_files`, `upload_file` | Files on the printer, and upload a `.3mf` or `.gcode` |
+| `start_print` | Start a print (preview first, then `confirm=true`) |
+| `control_print` | Pause, resume, stop (stop needs `confirm=true`), or connect (OctoPrint) |
+
+### Safety built in
+
+- `start_print` and stopping a print only return a preview until called again with `confirm=true`. Tool descriptions tell the AI to get your OK first and to check the bed with the camera.
+- A print only starts when the printer is idle, its status is fresh, and the file is actually on the printer.
+- Secrets stay in `config.toml`, which is git-ignored.
+
+## Setup
+
+Needs Python 3.11 or newer.
+
+```bash
+git clone https://github.com/FieldHacker/printer-mcp
+cd printer-mcp
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt     # Windows: .venv\Scripts\pip install -r requirements.txt
+cp config.example.toml config.toml            # then fill in your printers
+```
+
+**Bambu Lab:** turn on LAN Only mode. On the printer, Settings > WLAN shows the IP and access code, and Settings > Device shows the serial. Current firmware also needs Developer Mode to start prints from third-party tools.
+
+**OctoPrint:** put your OctoPrint URL in `config.toml`, then run `python server.py --octoprint-key <name>` and approve the request in OctoPrint. The key is saved for you.
+
+Check that everything answers:
+
+```bash
+python server.py --check            # or double-click check.bat on Windows
+python server.py --snapshot <name>  # saves snapshot-<name>.jpg
+```
+
+`config.toml` is reloaded automatically when you edit it.
+
+## Connect an AI client
+
+The server speaks MCP over stdio. For Claude Code:
+
+```bash
+claude mcp add printers -- /path/to/printer-mcp/.venv/bin/python /path/to/printer-mcp/server.py
+```
+
+For Claude Desktop or other clients, add the same command to the client's MCP config:
+
+```json
+{
+  "mcpServers": {
+    "printers": {
+      "command": "/path/to/printer-mcp/.venv/bin/python",
+      "args": ["/path/to/printer-mcp/server.py"]
+    }
+  }
+}
+```
+
+Set `PRINTER_MCP_CONFIG` to use a config file somewhere else.
+
+## Adding a printer type
+
+Subclass `Printer` in `printers/base.py` (status, filaments, files, upload, start, control, optional snapshot), then register it in `BACKENDS` in `server.py`. Pull requests for Prusa, Klipper/Moonraker and others are welcome.
+
+## License
+
+MIT

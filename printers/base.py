@@ -8,8 +8,10 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Any
 
+from mcp.server.mcpserver.exceptions import ToolError
 
-class PrinterError(Exception):
+
+class PrinterError(ToolError):
     """A clear, human-readable problem (printer off, bad key, ...). Shown to the AI/user as-is."""
 
 

@@ -35,7 +35,8 @@ git clone https://github.com/FieldHacker/printer-mcp
 cd printer-mcp
 python -m venv .venv
 .venv/bin/pip install -r requirements.txt     # Windows: .venv\Scripts\pip install -r requirements.txt
-cp config.example.toml config.toml            # then fill in your printers
+cp config.example.toml config.toml            # then fill in your printers; delete any you don't have
+source .venv/bin/activate                     # Windows: .venv\Scripts\activate
 ```
 
 **Bambu Lab:** turn on LAN Only mode. On the printer, Settings > WLAN shows the IP and access code, and Settings > Device shows the serial. Current firmware also needs Developer Mode to start prints from third-party tools.
@@ -73,6 +74,14 @@ For Claude Desktop or other clients, add the same command to the client's MCP co
 ```
 
 Set `PRINTER_MCP_CONFIG` to use a config file somewhere else.
+
+## Tests
+
+No printer needed. A fake OctoPrint runs on your own computer and the server is driven over MCP:
+
+```bash
+python -m unittest discover tests
+```
 
 ## Adding a printer type
 

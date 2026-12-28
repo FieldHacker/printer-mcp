@@ -16,7 +16,7 @@ import urllib.request
 import uuid
 from typing import Any
 
-from .base import Filament, PrintOptions, Printer, PrinterError, save_config_value
+from .base import Filament, PrintOptions, Printer, PrinterError, save_config_value, check_upload
 
 
 class _NotReady(Exception):
@@ -133,7 +133,7 @@ class OctoPrintPrinter(Printer):
     def upload(self, local_path: str, remote_name: str | None = None) -> str:
         if not os.path.isfile(local_path):
             raise PrinterError(f"File not found: {local_path}")
-        remote = remote_name or os.path.basename(local_path)
+        remote = check_upload(local_path, remote_name)
         if not remote.lower().endswith(".gcode"):
             raise PrinterError(f"{self.name}: OctoPrint needs a .gcode file (got {remote}).")
         b = uuid.uuid4().hex

@@ -18,7 +18,7 @@ from typing import Any
 
 import paho.mqtt.client as mqtt
 
-from .base import Filament, PrintOptions, Printer, PrinterError, save_config_value
+from .base import Filament, PrintOptions, Printer, PrinterError, save_config_value, check_upload
 
 
 def _deep_merge(dst: dict, src: dict) -> None:
@@ -382,7 +382,7 @@ class BambuPrinter(Printer):
     def upload(self, local_path: str, remote_name: str | None = None) -> str:
         if not os.path.isfile(local_path):
             raise PrinterError(f"File not found: {local_path}")
-        remote = remote_name or os.path.basename(local_path)
+        remote = check_upload(local_path, remote_name)
         size = os.path.getsize(local_path)
         with self.lock, self._ftp() as f, open(local_path, "rb") as fh:
             try:

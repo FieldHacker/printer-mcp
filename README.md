@@ -2,6 +2,15 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets AI assistants (Claude, ChatGPT, Codex, or any MCP client) check on and run the 3D printers on your local network.
 
+Once connected, you can just ask:
+
+- "What are my printers doing, and how long is left?"
+- "Show me the bed on the A1."
+- "What filament is loaded?"
+- "Upload `bracket.3mf` and start it." (It previews first, looks at the bed and asks you before printing.)
+
+No printer at hand? You can still [work on it](CONTRIBUTING.md): the tests run against a fake printer.
+
 Supported printers:
 
 - **Bambu Lab** (tested on the A1) over LAN: MQTT for status and commands, FTPS for files. Finds the printer again by serial number if its IP changes.
@@ -86,6 +95,10 @@ python -m unittest discover tests
 ## Adding a printer type
 
 Subclass `Printer` in `printers/base.py` (status, filaments, files, upload, start, control, optional snapshot), then register it in `BACKENDS` in `server.py`. Pull requests for Prusa, Klipper/Moonraker and others are welcome.
+
+## Contributing
+
+New printer backends, bug reports and tests are welcome. Start with a [good first issue](https://github.com/FieldHacker/printer-mcp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and read [CONTRIBUTING.md](CONTRIBUTING.md). Own a Bambu P1, X1 or H2? [Tell us how it works](https://github.com/FieldHacker/printer-mcp/issues/5), no code needed.
 
 ## License
 

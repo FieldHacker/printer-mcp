@@ -57,7 +57,14 @@ def save_config_value(config_path: Path | None, printer: str, key: str, value: s
     if not line.search(body):
         return False
     body = line.sub(lambda m: f'{m.group(1)}"{value}"', body, count=1)
-    config_path.write_text(text[:sec.end()] + body + text[end:], encoding="utf-8")
+    # Other processes read this file at any moment, so they must never see half of it.
+    tmp = config_path.with_name(f"{config_path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text[:sec.end()] + body + text[end:], encoding="utf-8")
+        os.replace(tmp, config_path)
+    except OSError:      # Windows refuses while another process has it open; the old address stays, which is harmless
+        tmp.unlink(missing_ok=True)
+        return False
     return True
 
 

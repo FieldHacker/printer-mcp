@@ -58,6 +58,7 @@ class SmokeTest(unittest.TestCase):
             self.assertIn("Operational", (await call("printer_status"))[1])
             self.assertIn('"preview"', (await call("start_print", remote_name="cube.gcode"))[1])
             self.assertIn('"preview"', (await call("control_print", action="stop"))[1])
+            await call("start_print", remote_name="nope.gcode")
             failed, text = await call("start_print", remote_name="nope.gcode", confirm=True)
             self.assertTrue(failed)
             self.assertIn("no file named", text)  # the reason must reach the AI, not a generic error

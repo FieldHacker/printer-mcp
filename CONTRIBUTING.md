@@ -28,12 +28,12 @@ python -m venv .venv
 1. Subclass `Printer` in `printers/base.py`: `status`, `filaments`, `list_files`, `upload`, `start_print`, `control`, and `snapshot` if there is a camera.
 2. Call `check_upload` in `upload`, so only print files leave the computer.
 3. Raise `PrinterError` with a message that tells the person what to fix.
-4. Register it in `BACKENDS` in `server.py`, and add an example to `config.example.toml`.
+4. Register it in `BACKENDS` in `server.py`, and add an example to `config.example.toml`. Add your printer's idle state to `READY_STATES` there, or every start is refused.
 5. Add a test with a fake of the printer's API.
 
 ## Rules that keep people's printers safe
 
-- Starting and stopping a print must keep the preview, then `confirm=true` step.
+- Starting, resuming and stopping a print must keep the two-call preview, then `confirm=true` step.
 - Never start when the status is stale or the printer isn't idle.
 - Never commit a `config.toml`, access code, API key, serial number or real IP address.
 

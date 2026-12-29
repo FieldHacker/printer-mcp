@@ -29,6 +29,24 @@ def _deep_merge(dst: dict, src: dict) -> None:
             dst[k] = v
 
 
+def _merge_ams(old: Any, new: Any) -> Any:
+    """AMS units and trays come as lists, and a change names only the unit or tray that changed. Join them by id,
+    so the other slots are not forgotten. A tray that comes with nothing but its id was emptied."""
+    if not isinstance(old, list) or not isinstance(new, list):
+        return new
+    have = {str(x.get("id")): x for x in old if isinstance(x, dict)}
+    for x in new:
+        if not isinstance(x, dict):
+            continue
+        key = str(x.get("id"))
+        if key not in have or set(x) <= {"id", "state"}:
+            have[key] = x
+            continue
+        tray = _merge_ams(have[key].get("tray"), x["tray"]) if "tray" in x else have[key].get("tray")
+        have[key] = {**have[key], **x, **({"tray": tray} if tray is not None else {})}
+    return [have[k] for k in sorted(have, key=lambda k: (len(k), k))]
+
+
 class _ImplicitFTPS(ftplib.FTP_TLS):
     """Implicit TLS FTP with TLS session reuse on the data channel (Bambu requires both)."""
 
@@ -121,12 +139,15 @@ class BambuPrinter(Printer):
         self.code = str(cfg["access_code"])
         self._state: dict[str, Any] = {}
         self._state_lock = threading.Lock()
+        self._net_lock = threading.RLock()  # connecting and sending; never held during an upload, so a stop gets through
+        self._ask_lock = threading.RLock()  # one status question at a time
         self._got_full = threading.Event()
         self._client: mqtt.Client | None = None
         self._auth_error: str | None = None
         self._last_msg = 0.0
         self._last_full = 0.0   # time of the last full status push on the current connection (0 = none yet)
         self._seq = 0
+        self._refused: str | None = None  # why the printer refused the last command
 
     # ---------- connection ----------
     def _drop_client(self) -> None:
@@ -166,10 +187,18 @@ class BambuPrinter(Printer):
                 return
             p = data.get("print")
             if isinstance(p, dict):
+                if str(p.get("result", "")).lower() in ("fail", "failed") and p.get("command") in self.COMMANDS:
+                    self._refused = str(p.get("reason") or p.get("err_code") or "no reason given")
+                    return
+                # msg 1 is a push of only what changed. It must not pass for the full status that was asked for.
+                full = p.get("command") == "push_status" and "gcode_state" in p and (not p.get("msg") or ("ams" in p and "nozzle_temper" in p))
                 with self._state_lock:
+                    ams, before = p.get("ams"), self._state.get("ams")
+                    if not full and isinstance(ams, dict) and isinstance(before, dict) and "ams" in ams:
+                        p = {**p, "ams": {**ams, "ams": _merge_ams(before.get("ams"), ams["ams"])}}
                     _deep_merge(self._state, p)
                     self._last_msg = time.time()
-                if p.get("command") == "push_status" and "gcode_state" in p:
+                if full:
                     self._last_full = time.time()
                     self._got_full.set()
 
@@ -199,6 +228,10 @@ class BambuPrinter(Printer):
         return c
 
     def _connect(self) -> mqtt.Client:
+        with self._net_lock:
+            return self._connect_now()
+
+    def _connect_now(self) -> mqtt.Client:
         c = self._client
         if c and c.is_connected():
             return c
@@ -229,7 +262,18 @@ class BambuPrinter(Printer):
                 f"changed and it didn't answer discovery. Check it's on and on Wi-Fi; the IP is under "
                 f"Settings > WLAN on the printer.") from None
 
+    COMMANDS = ("project_file", "gcode_file", "pause", "resume", "stop")
+
+    def _check_refused(self) -> None:
+        if self._refused:
+            raise PrinterError(f"{self.name}: the printer refused the command ({self._refused}). On current firmware, "
+                               f"turn on LAN Only mode and then Developer Mode on the printer.")
+
     def _publish(self, payload: dict) -> None:
+        with self._net_lock:
+            self._publish_now(payload)
+
+    def _publish_now(self, payload: dict) -> None:
         self._seq += 1
         for v in payload.values():
             v["sequence_id"] = str(self._seq)
@@ -258,11 +302,11 @@ class BambuPrinter(Printer):
     FULL_PUSH_MAX_AGE = 300  # s
     QUIET_MAX = 30           # s without any message before we ask again
 
-    def _refresh(self, timeout: float = 8) -> dict[str, Any]:
-        with self.lock:
+    def _refresh(self, timeout: float = 8, *, force: bool = False) -> dict[str, Any]:
+        with self._ask_lock:
             c = self._connect()
             now = time.time()
-            if (c.is_connected() and self._last_full and now - self._last_full < self.FULL_PUSH_MAX_AGE
+            if (not force and c.is_connected() and self._last_full and now - self._last_full < self.FULL_PUSH_MAX_AGE
                     and now - self._last_msg < self.QUIET_MAX):
                 with self._state_lock:
                     return json.loads(json.dumps(self._state))
@@ -376,7 +420,11 @@ class BambuPrinter(Printer):
 
     def list_files(self) -> list[str]:
         with self.lock, self._ftp() as f:
-            names = f.nlst()
+            try:
+                names = f.nlst()
+            except (OSError, ssl.SSLError, ftplib.Error) as e:
+                raise PrinterError(f"{self.name}: couldn't list the files on the printer ({e}). "
+                                   f"Is the SD card / storage inserted?") from None
         return sorted(n for n in names if n.lower().endswith((".3mf", ".gcode")))
 
     def upload(self, local_path: str, remote_name: str | None = None) -> str:
@@ -399,8 +447,14 @@ class BambuPrinter(Printer):
                                    f"Upload it again before printing.")
         return remote
 
+    READY = ("IDLE", "FINISH", "FAILED")
+
     def start_print(self, remote_name: str, o: PrintOptions) -> dict[str, Any]:
+        use_ams, mapping = o.use_ams, o.ams_mapping
+        if mapping and all(t < 0 or t >= 254 for t in mapping):
+            use_ams, mapping = False, [-1] * len(mapping)  # the external spool is not an AMS slot
         with self.lock:
+            self._refused = None
             if remote_name.lower().endswith(".gcode"):
                 self._publish({"print": {"command": "gcode_file", "param": remote_name}})
             else:
@@ -417,18 +471,51 @@ class BambuPrinter(Printer):
                     "flow_cali": o.flow_calibration,
                     "vibration_cali": o.vibration_calibration,
                     "layer_inspect": False,
-                    "use_ams": o.use_ams,
+                    "use_ams": use_ams,
                 }
-                if o.ams_mapping is not None:
-                    cmd["ams_mapping"] = o.ams_mapping
+                if mapping is not None:
+                    cmd["ams_mapping"] = mapping
                 self._publish({"print": cmd})
-        time.sleep(4)
-        return self.status()
+        # The command is out. Nothing below may look like a failed start, or the job gets sent again.
+        return self._settle(lambda s: str(s.get("state")).upper() not in self.READY, 20,
+                            "The start was sent, but the printer has not said yet that it began. Look at its status; don't start it again.")
+
+    def _settle(self, done, wait: float, otherwise: str) -> dict[str, Any]:
+        """Watch the status until done(status), and say so honestly if that doesn't happen in time."""
+        deadline = time.monotonic() + wait
+        s: dict[str, Any] = {"state": "UNKNOWN"}
+        while True:
+            time.sleep(self.POLL)
+            self._check_refused()
+            try:
+                s = self.status()
+                if s.get("stale_seconds") is None and done(s):
+                    return s
+            except PrinterError:
+                pass
+            if time.monotonic() >= deadline:
+                return {**s, "warning": otherwise}
+
+    POLL = 1.0  # s
 
     def control(self, action: str) -> dict[str, Any]:
         if action not in ("pause", "resume", "stop"):
             raise PrinterError("For a Bambu printer, action must be pause, resume or stop.")
-        with self.lock:
-            self._publish({"print": {"command": action, "param": ""}})
-        time.sleep(2)
-        return self.status()
+        # Not under self.lock: an upload can hold that for minutes, and a stop must not wait for it.
+        goal = {"pause": lambda s: str(s.get("state")).upper() != "RUNNING",
+                "resume": lambda s: str(s.get("state")).upper() != "PAUSE",
+                "stop": lambda s: str(s.get("state")).upper() in self.READY}[action]
+        tries = 3 if action == "stop" else 1  # the printer never confirms a command, and stopping twice does no harm
+        for n in range(1, tries + 1):
+            self._refused = None
+            try:
+                self._publish({"print": {"command": action, "param": ""}})
+            except PrinterError:
+                if n == tries:
+                    raise
+                continue
+            s = self._settle(goal, 8, f"The {action} was sent, but the printer has not followed it yet." +
+                             (" If it is still moving, stop it on its screen or switch it off." if action == "stop" else ""))
+            if "warning" not in s:
+                break
+        return s

@@ -19,8 +19,24 @@ from typing import Any
 from .base import Filament, PrintOptions, Printer, PrinterError, save_config_value, check_upload
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib turns a redirected POST into a GET, so a "stop" would look sent and do nothing."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.get_method() != "GET":
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
 class _NotReady(Exception):
     """HTTP 409: OctoPrint is up but the printer isn't connected/ready."""
+
+
+class _NoAnswer(PrinterError):
+    """A command went out and no answer came back, so it may have been carried out."""
 
 
 class OctoPrintPrinter(Printer):
@@ -36,7 +52,7 @@ class OctoPrintPrinter(Printer):
         self.key = str(cfg["api_key"])
 
     def _req(self, method: str, path: str, body: bytes | None = None, ctype: str | None = None,
-             timeout: float = 8, key: str | None = None) -> Any:
+             timeout: float = 15, key: str | None = None) -> Any:  # the Pi's disk can stall OctoPrint for over 10 s
         last: Exception | None = None
         for base in [self.url] + [u for u in self.urls if u != self.url]:
             r = urllib.request.Request(base + path, data=body, method=method,
@@ -44,11 +60,14 @@ class OctoPrintPrinter(Printer):
             if ctype:
                 r.add_header("Content-Type", ctype)
             try:
-                with urllib.request.urlopen(r, timeout=timeout) as resp:
+                with _opener.open(r, timeout=timeout) as resp:
                     raw = resp.read()
                 self.url = base  # remember whichever address worked
                 return json.loads(raw) if raw else {}
             except urllib.error.HTTPError as e:
+                if 300 <= e.code < 400:
+                    raise PrinterError(f"{self.name}: OctoPrint redirected the command, so it was not carried out. Put "
+                                       f"the address it redirects to (often https://) in config.toml.") from None
                 if e.code == 409:
                     raise _NotReady() from None
                 if e.code in (401, 403):
@@ -60,6 +79,11 @@ class OctoPrintPrinter(Printer):
                 detail = e.read().decode("utf-8", "replace")[:200]
                 raise PrinterError(f"{self.name}: OctoPrint error {e.code}: {detail}") from None
             except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, OSError) as e:
+                # URLError: never got through, so another address is safe to try. Anything else came after sending, and
+                # sending a command such as "print" again at another address would run it twice.
+                if method != "GET" and not isinstance(e, urllib.error.URLError):
+                    raise _NoAnswer(f"{self.name}: OctoPrint didn't answer in time ({e}). The command may still have "
+                                    f"gone through: check the status before trying again.") from None
                 last = e
                 continue
         raise PrinterError(
@@ -87,7 +111,13 @@ class OctoPrintPrinter(Printer):
         try:
             p = self._req("GET", "/api/printer?exclude=sd")
         except _NotReady:
-            return {"state": "Printer not connected to OctoPrint",
+            why = ""
+            try:  # after an error in the middle of a print this is the only place that says what happened
+                j = self._req("GET", "/api/job")
+                why = str(j.get("error") or "") or (str(j.get("state")) if "error" in str(j.get("state")).lower() else "")
+            except (PrinterError, _NotReady):
+                pass
+            return {"state": "Printer not connected to OctoPrint", **({"problem": why[:200]} if why else {}),
                     "hint": "Turn the printer on, then use control_print(action='connect')."}
         j = self._req("GET", "/api/job")
         t = p.get("temperature", {})
@@ -152,7 +182,53 @@ class OctoPrintPrinter(Printer):
             self._post(f"/api/files/local/{urllib.parse.quote(remote_name)}", {"command": "select", "print": True})
         except _NotReady:
             raise PrinterError(f"{self.name}: printer isn't ready (not connected, or already printing).") from None
-        return self.status()
+        except _NoAnswer:
+            pass  # it may well be printing: look instead of reporting a failure that invites a second start
+        warning = "The start was sent, but the printer has not said yet that it began. Look at its status; don't start it again."
+        s: dict[str, Any] = {"state": "UNKNOWN"}
+        for wait in (0, 2, 4, 8):
+            time.sleep(wait)
+            try:
+                s = self.status()
+            except PrinterError:
+                continue
+            if str(s.get("state", "")).upper() != "OPERATIONAL":
+                return s
+        return {**s, "warning": warning}
+
+    ACTIVE = ("PRINTING", "PAUS", "RESUM", "START", "CANCEL", "FINISHING")
+
+    def _stop(self) -> dict[str, Any]:
+        """Cancel until the printer says it has stopped. OctoPrint may stall for seconds; cancelling twice does no harm."""
+        sent, s, last, began = False, {"state": "UNKNOWN"}, None, time.monotonic()
+        for wait in (1, 3, 6):
+            if last and time.monotonic() - began > 45:
+                break
+            try:
+                self._post("/api/job", {"command": "cancel"})
+                sent = True
+            except _NotReady:
+                if not sent:
+                    raise  # nothing is printing
+            except _NoAnswer as e:
+                sent, last = True, e
+            except PrinterError as e:
+                last = e
+            for pause in (0, wait):
+                time.sleep(pause)
+                try:
+                    s = self.status()
+                except PrinterError as e:
+                    last = e
+                    continue
+                if sent and not str(s.get("state", "")).upper().startswith(self.ACTIVE):
+                    return s
+            if sent and str(s.get("state", "")).upper().startswith("CANCEL"):
+                return s
+        if not sent:
+            raise last
+        return {**s, "warning": "The stop was sent, but the printer has not followed it yet. If it is still moving, "
+                                "stop it on its screen or switch it off."}
 
     def control(self, action: str) -> dict[str, Any]:
         try:
@@ -160,9 +236,10 @@ class OctoPrintPrinter(Printer):
                 self._post("/api/connection", {"command": "connect", "autoconnect": True}, timeout=15)
                 time.sleep(5)
                 return self.status()
+            if action == "stop":
+                return self._stop()
             cmds = {"pause": {"command": "pause", "action": "pause"},
-                    "resume": {"command": "pause", "action": "resume"},
-                    "stop": {"command": "cancel"}}
+                    "resume": {"command": "pause", "action": "resume"}}
             if action not in cmds:
                 raise PrinterError("For OctoPrint, action must be pause, resume, stop or connect.")
             self._post("/api/job", cmds[action])

@@ -2,6 +2,8 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets AI assistants (Claude, Codex, or any MCP client that can run a local server) check on and run the 3D printers on your local network.
 
+![Tool replies from printer-mcp against a pretend printer: status, loaded filament, and a print preview that sends nothing](docs/demo.png)
+
 Once connected, you can just ask:
 
 - "What are my printers doing, and how long is left?"

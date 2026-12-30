@@ -35,7 +35,7 @@ _load_lock = threading.Lock()
 READY_STATES = {"IDLE", "FINISH", "FAILED", "OPERATIONAL"}
 
 
-def _load() -> dict[str, Printer]:
+def _load(config_errors: list[str] | None = None) -> dict[str, Printer]:
     """Load config.toml, and reload it automatically when the file changes (new IP, key, printer...)."""
     global _cfg_mtime
     with _load_lock:
@@ -48,6 +48,8 @@ def _load() -> dict[str, Printer]:
             cfg = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
         except tomllib.TOMLDecodeError as e:
             if _printers:  # keep the printers that work, so a slip in the file can't take away the stop button
+                if config_errors is not None:
+                    config_errors.append(f"config.toml has a typo: {e}")
                 return _printers
             raise PrinterError(f"config.toml has a typo: {e}") from None
         new_cfg = cfg.get("printers", {})
@@ -86,8 +88,10 @@ def _get(printer: str | None) -> Printer:
 
 
 def check_all(timeout: float = 25) -> list[dict[str, Any]]:
-    ps = _load()
+    config_errors: list[str] = []
+    ps = _load(config_errors)
     results: list[dict[str, Any]] = [{"name": n, "ok": False, "problem": msg} for n, msg in _broken.items()]
+    results.extend({"name": "config.toml", "ok": False, "problem": msg} for msg in config_errors)
 
     def one(p: Printer) -> dict[str, Any]:
         t0 = time.monotonic()

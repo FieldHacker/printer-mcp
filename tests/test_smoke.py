@@ -83,6 +83,28 @@ class SmokeTest(unittest.TestCase):
             ])
 
             self.assertIn("Operational", (await call("printer_status"))[1])
+            # Keep the working printer reachable, but report a failed config reload.
+            config_path = Path(config)
+            valid_config = config_path.read_text()
+            mtime = config_path.stat().st_mtime
+            config_path.write_text("[printers.fake\n")
+            os.utime(config_path, (mtime + 2, mtime + 2))
+            result = await session.call_tool("check_printers", {})
+            self.assertFalse(result.is_error)
+            rows = {row["name"]: row for row in (json.loads(item.text) for item in result.content)}
+            self.assertIn("config.toml", rows)
+            self.assertFalse(rows["config.toml"]["ok"])
+            self.assertIn("config.toml has a typo", rows["config.toml"]["problem"])
+            self.assertTrue(rows["fake"]["ok"])
+            self.assertIn("Operational", (await call("printer_status"))[1])
+
+            config_path.write_text(valid_config)
+            os.utime(config_path, (mtime + 4, mtime + 4))
+            result = await session.call_tool("check_printers", {})
+            self.assertFalse(result.is_error)
+            rows = {row["name"]: row for row in (json.loads(item.text) for item in result.content)}
+            self.assertEqual(set(rows), {"fake"})
+            self.assertTrue(rows["fake"]["ok"])
             self.assertIn('"preview"', (await call("start_print", remote_name="cube.gcode"))[1])
             self.assertIn('"preview"', (await call("control_print", action="stop"))[1])
             await call("start_print", remote_name="nope.gcode")

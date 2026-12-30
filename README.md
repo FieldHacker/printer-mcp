@@ -25,7 +25,7 @@ Supported printers:
 | `list_printers`, `check_printers` | List printers and health-check them all at once |
 | `printer_status` | State, job, progress, time left, layer, temperatures |
 | `loaded_filaments` | AMS slots and external spool: material, color, amount left |
-| `inspect_file` | Plates and filaments a sliced `.3mf` needs |
+| `inspect_file` | Plates, filaments and the target `printer_model_id` for each plate when present in a sliced `.3mf` |
 | `camera_snapshot` | A photo from the printer camera, so the AI can see the bed |
 | `list_printer_files`, `upload_file` | Files on the printer, and upload a `.3mf` or `.gcode` |
 | `start_print` | Start a print (preview first, then the same call with `confirm=true`) |

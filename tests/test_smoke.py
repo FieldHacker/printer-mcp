@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
@@ -65,6 +66,26 @@ class SmokeTest(unittest.TestCase):
             failed, text = await call("camera_snapshot")
             self.assertTrue(failed)
             self.assertIn("no camera", text)
+
+            sliced = Path(config).with_name("models.3mf")
+            with zipfile.ZipFile(sliced, "w") as archive:
+                archive.writestr("Metadata/slice_info.config", """<config>
+                    <plate>
+                        <metadata key="index" value="1"/>
+                        <metadata key="printer_model_id" value="A1"/>
+                    </plate>
+                    <plate><metadata key="index" value="2"/></plate>
+                    <plate>
+                        <metadata key="index" value="3"/>
+                        <metadata key="printer_model_id" value="P1S"/>
+                    </plate>
+                </config>""")
+            failed, text = await call("inspect_file", local_path=str(sliced))
+            self.assertFalse(failed, text)
+            plates = json.loads(text)["plates"]
+            self.assertEqual(plates[0]["printer_model_id"], "A1")
+            self.assertNotIn("printer_model_id", plates[1])
+            self.assertEqual(plates[2]["printer_model_id"], "P1S")
 
 
 if __name__ == "__main__":

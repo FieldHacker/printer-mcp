@@ -155,7 +155,8 @@ def _build_mcp():
 
     @mcp.tool(annotations=reads)
     def inspect_file(local_path: str) -> dict[str, Any]:
-        """Read a local sliced .3mf: plates and the filaments each plate uses, with their filament id."""
+        """Read a local sliced .3mf. Each plate lists filaments with their IDs and, when
+        available, the printer_model_id it was sliced for."""
         if not os.path.isfile(local_path):
             raise PrinterError(f"File not found: {local_path}")
         plates = []
@@ -172,9 +173,12 @@ def _build_mcp():
             meta = {m.get("key"): m.get("value") for m in plate.findall("metadata")}
             fil = [{"id": int(f.get("id")), "type": f.get("type"), "color": f.get("color"),
                     "used_g": f.get("used_g")} for f in plate.findall("filament")]
-            plates.append({"plate": int(meta.get("index", 0)),
-                           "minutes": round(int(meta.get("prediction", 0) or 0) / 60),
-                           "weight_g": meta.get("weight"), "filaments": fil})
+            info = {"plate": int(meta.get("index", 0)),
+                    "minutes": round(int(meta.get("prediction", 0) or 0) / 60),
+                    "weight_g": meta.get("weight"), "filaments": fil}
+            if model_id := meta.get("printer_model_id"):
+                info["printer_model_id"] = model_id
+            plates.append(info)
         return {"plates": plates}
 
     @mcp.tool(annotations=reads)

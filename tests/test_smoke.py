@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
@@ -54,6 +55,32 @@ class SmokeTest(unittest.TestCase):
             async def call(tool, **args):
                 result = await session.call_tool(tool, args)
                 return result.is_error, result.content[0].text
+
+            sliced = Path(config).with_name("two-plates.3mf")
+            with zipfile.ZipFile(sliced, "w") as archive:
+                archive.writestr("Metadata/slice_info.config", """<config>
+                    <plate>
+                        <metadata key="index" value="1"/>
+                        <metadata key="prediction" value="125"/>
+                        <metadata key="weight" value="8.5"/>
+                        <filament id="3" type="PLA" color="#FFFF00" used_g="6.5"/>
+                        <filament id="1" type="PETG" color="#000000" used_g="2"/>
+                    </plate>
+                    <plate>
+                        <metadata key="index" value="2"/>
+                        <metadata key="prediction" value="100"/>
+                        <metadata key="weight" value="0"/>
+                    </plate>
+                </config>""")
+            failed, text = await call("inspect_file", local_path=str(sliced))
+            self.assertFalse(failed, text)
+            self.assertEqual(json.loads(text)["plates"], [
+                {"plate": 1, "minutes": 2, "weight_g": "8.5", "filaments": [
+                    {"id": 3, "type": "PLA", "color": "#FFFF00", "used_g": "6.5"},
+                    {"id": 1, "type": "PETG", "color": "#000000", "used_g": "2"},
+                ]},
+                {"plate": 2, "minutes": 2, "weight_g": "0", "filaments": []},
+            ])
 
             self.assertIn("Operational", (await call("printer_status"))[1])
             self.assertIn('"preview"', (await call("start_print", remote_name="cube.gcode"))[1])

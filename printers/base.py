@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, asdict
@@ -61,6 +62,7 @@ def save_config_value(config_path: Path | None, printer: str, key: str, value: s
     tmp = config_path.with_name(f"{config_path.name}.{os.getpid()}.tmp")
     try:
         tmp.write_text(text[:sec.end()] + body + text[end:], encoding="utf-8")
+        os.chmod(tmp, stat.S_IMODE(config_path.stat().st_mode))
         os.replace(tmp, config_path)
     except OSError:      # Windows refuses while another process has it open; the old address stays, which is harmless
         tmp.unlink(missing_ok=True)

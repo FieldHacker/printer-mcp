@@ -47,6 +47,8 @@ def _load() -> dict[str, Printer]:
         try:
             cfg = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
         except tomllib.TOMLDecodeError as e:
+            if _printers:  # keep the printers that work, so a slip in the file can't take away the stop button
+                return _printers
             raise PrinterError(f"config.toml has a typo: {e}") from None
         new_cfg = cfg.get("printers", {})
         for name in list(_printers):
@@ -104,37 +106,56 @@ def check_all(timeout: float = 25) -> list[dict[str, Any]]:
     return sorted(results, key=lambda r: r["name"])
 
 
+# ---------------- confirm step ----------------
+PREVIEW_S = 600  # how long a preview can be confirmed
+_previews: dict[str, float] = {}
+
+
+def _confirmed(confirm: bool, *what: Any) -> bool:
+    """True only for confirm=true on exactly what was previewed a moment ago. Each preview works once."""
+    key = repr(what)
+    shown = _previews.pop(key, None)
+    if confirm and shown is not None and time.monotonic() - shown < PREVIEW_S:
+        return True
+    _previews[key] = time.monotonic()
+    return False
+
+
 # ---------------- MCP tools ----------------
 def _build_mcp():
     from mcp.server.mcpserver import MCPServer
+    from mcp.types import ToolAnnotations
+
+    reads = ToolAnnotations(read_only_hint=True)
+    moves = ToolAnnotations(destructive_hint=True)
 
     mcp = MCPServer("printers")
 
-    @mcp.tool()
+    @mcp.tool(annotations=reads)
     def list_printers() -> list[dict[str, str]]:
         """List configured printers (name and type)."""
         return [{"name": n, "type": p.kind} for n, p in _load().items()]
 
-    @mcp.tool()
+    @mcp.tool(annotations=reads)
     def check_printers() -> list[dict[str, Any]]:
         """Health check of every printer at once: reachable or not, current state, and what to fix if not.
         Use this first when something seems broken."""
         return check_all()
 
-    @mcp.tool()
+    @mcp.tool(annotations=reads)
     def printer_status(printer: str | None = None) -> dict[str, Any]:
         """Current state (IDLE/RUNNING/PAUSE/FINISH/FAILED), job, progress %, minutes left, layer, temps."""
         return _get(printer).status()
 
-    @mcp.tool()
+    @mcp.tool(annotations=reads)
     def loaded_filaments(printer: str | None = None) -> list[dict[str, Any]]:
         """Filament loaded in each AMS slot / external spool: material, color, remaining %, and the
         tray_index to use in start_print's ams_mapping."""
         return [f.to_dict() for f in _get(printer).filaments()]
 
-    @mcp.tool()
+    @mcp.tool(annotations=reads)
     def inspect_file(local_path: str) -> dict[str, Any]:
-        """Read a local sliced .3mf: plates and the filaments each plate needs (in ams_mapping order)."""
+        """Read a local sliced .3mf: plates and the filaments each plate uses, with their filament id."""
         if not os.path.isfile(local_path):
             raise PrinterError(f"File not found: {local_path}")
         plates = []
@@ -156,7 +177,7 @@ def _build_mcp():
                            "weight_g": meta.get("weight"), "filaments": fil})
         return {"plates": plates}
 
-    @mcp.tool()
+    @mcp.tool(annotations=reads)
     def camera_snapshot(printer: str | None = None) -> list:
         """Take a photo from the printer's camera and look at it. Use it before every start_print to check
         the build plate yourself: it must be empty (no leftover print, tools, debris or loose filament) and
@@ -166,7 +187,7 @@ def _build_mcp():
         p = _get(printer)
         return [f"{p.name} camera, {time.strftime('%H:%M:%S')}", Image(data=p.snapshot(), format="jpeg")]
 
-    @mcp.tool()
+    @mcp.tool(annotations=reads)
     def list_printer_files(printer: str | None = None) -> list[str]:
         """Printable files already on the printer's storage."""
         return _get(printer).list_files()
@@ -176,23 +197,25 @@ def _build_mcp():
         """Upload a local sliced .3mf (Bambu) or .gcode to the printer. Returns the remote file name."""
         return _get(printer).upload(local_path, remote_name)
 
-    @mcp.tool()
+    @mcp.tool(annotations=moves)
     def start_print(remote_name: str, printer: str | None = None, plate: int = 1, use_ams: bool = True,
                     ams_mapping: list[int] | None = None, bed_leveling: bool = True, flow_calibration: bool = False,
                     vibration_calibration: bool = False, timelapse: bool = False, bed_type: str = "auto",
                     confirm: bool = False) -> dict[str, Any]:
-        """Start printing a file already on the printer. ams_mapping: one tray_index per filament in the
-        file (see inspect_file and loaded_filaments), e.g. [2] = file filament 1 from AMS slot 3; 254 = external spool.
-        Without confirm=true this only returns a preview. Only confirm after the human has explicitly approved
+        """Start printing a file already on the printer. ams_mapping: one entry per filament of the
+        project, in filament id order (see inspect_file), each a tray_index from loaded_filaments, or -1 for a
+        filament this plate doesn't use. E.g. [2] = filament 1 from AMS slot 3; [254] = external spool.
+        The first call always returns a preview; calling again with the same arguments and confirm=true starts it.
+        Only confirm after the human has explicitly approved
         this print, and the bed is clear: check that yourself with camera_snapshot first, and ask the human about
         the bed only if there's no camera or the photo doesn't settle it."""
         opts = PrintOptions(plate, use_ams, ams_mapping, bed_leveling, flow_calibration,
                             vibration_calibration, timelapse, bed_type)
         p = _get(printer)
-        if not confirm:
+        if not _confirmed(confirm, p.name, "start", remote_name, opts):
             return {"preview": True, "printer": p.name, "file": remote_name, "options": opts.__dict__,
                     "note": "Nothing sent. Check the plate is empty with camera_snapshot (ask the human only if "
-                            "there's no usable camera), get the human's OK for this print, then call again with confirm=true."}
+                            "there's no usable camera), get the human's OK for this print, then call again with the same arguments and confirm=true."}
         st = p.status()
         state = str(st.get("state", "")).upper()
         if state not in READY_STATES:
@@ -205,16 +228,18 @@ def _build_mcp():
                                f"(files there: {files[:20]}).")
         return p.start_print(remote_name, opts)
 
-    @mcp.tool()
+    @mcp.tool(annotations=moves)
     def control_print(action: str, printer: str | None = None, confirm: bool = False) -> dict[str, Any]:
         """Pause, resume, or stop the current print, or (OctoPrint only) connect the printer after it was
-        powered on. action: pause | resume | stop | connect. stop cancels the print for good, so it needs
-        confirm=true, only after the human has approved it."""
+        powered on. action: pause | resume | stop | connect. resume and stop first return a preview; ask the
+        human, then call again with confirm=true. stop cancels the print for good; resume heats and moves."""
         action = action.strip().lower()
         p = _get(printer)
-        if action == "stop" and not confirm:
-            return {"preview": True, "printer": p.name, "action": "stop",
-                    "note": "Stopping cancels the print permanently. Ask the human, then call with confirm=true."}
+        if action in ("stop", "resume") and not _confirmed(confirm, p.name, action):
+            note = ("Stopping cancels the print permanently." if action == "stop" else
+                    "Resuming heats the printer and moves it.")
+            return {"preview": True, "printer": p.name, "action": action,
+                    "note": note + " Ask the human, then call again with confirm=true."}
         return p.control(action)
 
     return mcp

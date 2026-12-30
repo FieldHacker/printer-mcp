@@ -1,6 +1,17 @@
 # printer-mcp
 
-An [MCP](https://modelcontextprotocol.io) server that lets AI assistants (Claude, ChatGPT, Codex, or any MCP client) check on and run the 3D printers on your local network.
+An [MCP](https://modelcontextprotocol.io) server that lets AI assistants (Claude, Codex, or any MCP client that can run a local server) check on and run the 3D printers on your local network.
+
+![Tool replies from printer-mcp against a pretend printer: status, loaded filament, and a print preview that sends nothing](docs/demo.png)
+
+Once connected, you can just ask:
+
+- "What are my printers doing, and how long is left?"
+- "Show me the bed on the A1."
+- "What filament is loaded?"
+- "Upload `bracket.3mf` and start it." (It previews first, then needs a second call to print.)
+
+No printer at hand? You can still [work on it](CONTRIBUTING.md): the tests run against a fake printer.
 
 Supported printers:
 
@@ -17,12 +28,13 @@ Supported printers:
 | `inspect_file` | Plates and filaments a sliced `.3mf` needs |
 | `camera_snapshot` | A photo from the printer camera, so the AI can see the bed |
 | `list_printer_files`, `upload_file` | Files on the printer, and upload a `.3mf` or `.gcode` |
-| `start_print` | Start a print (preview first, then `confirm=true`) |
-| `control_print` | Pause, resume, stop (stop needs `confirm=true`), or connect (OctoPrint) |
+| `start_print` | Start a print (preview first, then the same call with `confirm=true`) |
+| `control_print` | Pause, resume, stop (resume and stop preview first, like `start_print`), or connect (OctoPrint) |
 
 ### Safety built in
 
-- `start_print` and stopping a print only return a preview until called again with `confirm=true`. Tool descriptions tell the AI to get your OK first and to check the bed with the camera.
+- Starting, resuming and stopping a print take two calls: the first only returns a preview, even with `confirm=true`. The second must match it within 10 minutes. Tool descriptions tell the AI to get your OK in between and to check the bed with the camera.
+- The AI makes both calls, so this is a speed bump, not a lock. Keep tool approval on in your AI app.
 - A print only starts when the printer is idle, its status is fresh, and the file is actually on the printer.
 - Secrets stay in `config.toml`, which is git-ignored.
 
@@ -33,13 +45,15 @@ Needs Python 3.11 or newer.
 ```bash
 git clone https://github.com/FieldHacker/printer-mcp
 cd printer-mcp
-python -m venv .venv
+python -m venv .venv                          # Mac and Linux may need: python3
 .venv/bin/pip install -r requirements.txt     # Windows: .venv\Scripts\pip install -r requirements.txt
 cp config.example.toml config.toml            # then fill in your printers; delete any you don't have
 source .venv/bin/activate                     # Windows: .venv\Scripts\activate
 ```
 
 **Bambu Lab:** turn on LAN Only mode. On the printer, Settings > WLAN shows the IP and access code, and Settings > Device shows the serial. Current firmware also needs Developer Mode to start prints from third-party tools.
+
+Know the cost first: [LAN Only mode](https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode) switches off Bambu Handy and starting prints from outside your home, and Developer Mode lets anyone on your network who has the access code control the printer.
 
 **OctoPrint:** put your OctoPrint URL in `config.toml`, then run `python server.py --octoprint-key <name>` and approve the request in OctoPrint. The key is saved for you.
 
@@ -57,7 +71,8 @@ python server.py --snapshot <name>  # saves snapshot-<name>.jpg
 The server speaks MCP over stdio. For Claude Code:
 
 ```bash
-claude mcp add printers -- /path/to/printer-mcp/.venv/bin/python /path/to/printer-mcp/server.py
+claude mcp add --scope user printers -- /path/to/printer-mcp/.venv/bin/python /path/to/printer-mcp/server.py
+# Windows: use C:\path\to\printer-mcp\.venv\Scripts\python.exe for the Python path
 ```
 
 For Claude Desktop or other clients, add the same command to the client's MCP config:
@@ -73,6 +88,8 @@ For Claude Desktop or other clients, add the same command to the client's MCP co
 }
 ```
 
+On Windows the command is `...\.venv\Scripts\python.exe`; in JSON write each backslash twice.
+
 Set `PRINTER_MCP_CONFIG` to use a config file somewhere else.
 
 ## Tests
@@ -86,6 +103,10 @@ python -m unittest discover tests
 ## Adding a printer type
 
 Subclass `Printer` in `printers/base.py` (status, filaments, files, upload, start, control, optional snapshot), then register it in `BACKENDS` in `server.py`. Pull requests for Prusa, Klipper/Moonraker and others are welcome.
+
+## Contributing
+
+New printer backends, bug reports and tests are welcome. Start with a [good first issue](https://github.com/FieldHacker/printer-mcp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and read [CONTRIBUTING.md](CONTRIBUTING.md). Own a Bambu P1, X1 or H2? [Tell us how it works](https://github.com/FieldHacker/printer-mcp/issues/5), no code needed.
 
 ## License
 

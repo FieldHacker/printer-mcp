@@ -72,6 +72,22 @@ class ConfirmTest(unittest.TestCase):
             await call("control_print", action="stop", confirm=True)
             self.assertEqual(len(FakeOctoPrint.posts), 2)
 
+    def test_save_config_value_preserves_permissions(self):
+        if os.name == "nt":
+            self.skipTest("POSIX file modes not enforced on Windows")
+        import stat
+        from printers.base import save_config_value
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        config = Path(tmp.name) / "config.toml"
+        config.write_text('[printers.fake]\nhost = "192.0.2.10"\n', encoding="utf-8")
+        os.chmod(config, 0o600)
+
+        self.assertTrue(save_config_value(config, "fake", "host", "192.0.2.20"))
+        self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
+        self.assertIn('host = "192.0.2.20"', config.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

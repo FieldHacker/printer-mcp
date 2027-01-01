@@ -17,6 +17,7 @@ Supported printers:
 
 - **Bambu Lab** (tested on the A1) over LAN: MQTT for status and commands, FTPS for files. Finds the printer again by serial number if its IP changes.
 - **OctoPrint** (any printer it drives, such as Creality Enders), including several OctoPrint instances on one Pi.
+- **PrusaLink** (Prusa MINI, MK4, XL, CORE One and others). New, and so far tested only against a fake printer, so stay next to yours for the first print and [tell us how it went](https://github.com/FieldHacker/printer-mcp/issues/2).
 
 ## What the AI can do
 
@@ -27,7 +28,7 @@ Supported printers:
 | `loaded_filaments` | AMS slots and external spool: material, color, amount left |
 | `inspect_file` | Plates, filaments and the target `printer_model_id` for each plate when present in a sliced `.3mf` |
 | `camera_snapshot` | A photo from the printer camera, so the AI can see the bed |
-| `list_printer_files`, `upload_file` | Files on the printer, and upload a `.3mf` or `.gcode` |
+| `list_printer_files`, `upload_file` | Files on the printer, and upload a `.3mf`, `.gcode` or `.bgcode` |
 | `start_print` | Start a print (preview first, then the same call with `confirm=true`) |
 | `control_print` | Pause, resume, stop (resume and stop preview first, like `start_print`), or connect (OctoPrint) |
 
@@ -56,6 +57,8 @@ source .venv/bin/activate                     # Windows: .venv\Scripts\activate
 Know the cost first: [LAN Only mode](https://wiki.bambulab.com/en/knowledge-sharing/enable-lan-mode) switches off Bambu Handy and starting prints from outside your home, and Developer Mode lets anyone on your network who has the access code control the printer.
 
 **OctoPrint:** put your OctoPrint URL in `config.toml`, then run `python server.py --octoprint-key <name>` and approve the request in OctoPrint. The key is saved for you.
+
+**PrusaLink:** on the printer, Settings > Network shows the IP, and Settings > Network > PrusaLink turns it on and shows the password. It sees the files in the top folder of the USB stick, not in subfolders, and never replaces a file that is already there. PrusaLink doesn't report the loaded filament.
 
 Check that everything answers:
 
@@ -94,7 +97,7 @@ Set `PRINTER_MCP_CONFIG` to use a config file somewhere else.
 
 ## Tests
 
-No printer needed. A fake OctoPrint runs on your own computer and the server is driven over MCP:
+No printer needed. A fake OctoPrint and a fake Prusa run on your own computer and the server is driven over MCP:
 
 ```bash
 python -m unittest discover tests
@@ -102,7 +105,7 @@ python -m unittest discover tests
 
 ## Adding a printer type
 
-Subclass `Printer` in `printers/base.py` (status, filaments, files, upload, start, control, optional snapshot), then register it in `BACKENDS` in `server.py`. Pull requests for Prusa, Klipper/Moonraker and others are welcome.
+Subclass `Printer` in `printers/base.py` (status, filaments, files, upload, start, control, optional snapshot), then register it in `BACKENDS` in `server.py`. Pull requests for Klipper/Moonraker and others are welcome.
 
 ## Contributing
 

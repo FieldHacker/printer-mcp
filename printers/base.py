@@ -70,12 +70,12 @@ def save_config_value(config_path: Path | None, printer: str, key: str, value: s
     return True
 
 
-def check_upload(local_path: str, remote_name: str | None) -> str:
+def check_upload(local_path: str, remote_name: str | None, allowed: tuple[str, ...] = (".gcode", ".3mf")) -> str:
     """Only sliced print files leave this computer, under a plain file name. Returns the name on the printer."""
     remote = remote_name or os.path.basename(local_path)
     for n in (local_path, remote):
-        if not n.lower().endswith((".gcode", ".3mf")):
-            raise PrinterError(f"Only .gcode and .3mf files can be uploaded (got {os.path.basename(n)}).")
+        if not n.lower().endswith(allowed):
+            raise PrinterError(f"Only {' and '.join(allowed)} files can be uploaded (got {os.path.basename(n)}).")
     if re.search(r'[\x00-\x1f"/\\]', remote):
         raise PrinterError("The name on the printer must be a plain file name.")
     return remote

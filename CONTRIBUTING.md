@@ -21,6 +21,7 @@ python -m venv .venv
 | `server.py` | The MCP tools, config loading and command line |
 | `printers/base.py` | The interface every printer backend implements |
 | `printers/octoprint.py` | OctoPrint backend, the simpler one to read first |
+| `printers/prusalink.py` | PrusaLink backend (Prusa printers) |
 | `printers/bambu.py` | Bambu Lab backend (MQTT and FTPS) |
 
 ## Adding a printer type

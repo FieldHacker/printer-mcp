@@ -39,6 +39,10 @@ class _NoAnswer(PrinterError):
     """A command went out and no answer came back, so it may have been carried out."""
 
 
+class _KeyRejected(PrinterError):
+    """HTTP 401 or 403."""
+
+
 class OctoPrintPrinter(Printer):
     kind = "octoprint"
 
@@ -71,7 +75,7 @@ class OctoPrintPrinter(Printer):
                 if e.code == 409:
                     raise _NotReady() from None
                 if e.code in (401, 403):
-                    raise PrinterError(
+                    raise _KeyRejected(
                         f"{self.name}: OctoPrint rejected the API key ({e.code}). If OctoPrint was updated to 2.1+, "
                         f"the old global key no longer works: run `python server.py --octoprint-key {self.name}`.") from None
                 if e.code == 404:
@@ -255,6 +259,9 @@ class OctoPrintPrinter(Printer):
                           "application/json", timeout=10)
         except _NotReady:
             raise PrinterError("OctoPrint refused the key request.") from None
+        except _KeyRejected:  # asking needs no key, so the key isn't the problem
+            raise PrinterError(f"{self.name}: OctoPrint doesn't take key requests yet. Open {self.url} in a browser, "
+                               f"finish its setup wizard, then run this again.") from None
         token = r.get("app_token")
         if not token:
             raise PrinterError(f"Unexpected reply from OctoPrint: {r}")

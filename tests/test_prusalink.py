@@ -146,7 +146,7 @@ class PrusaLinkTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.cube = self.dir / "small cube.gcode"
-        self.cube.write_text("G28\n")
+        self.cube.write_bytes(b"G28\n")  # bytes, so Windows keeps the line ending
 
     def printer(self, **cfg):
         return PrusaLinkPrinter("prusa", {"url": self.url, "password": PASSWORD, **cfg})

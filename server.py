@@ -23,16 +23,19 @@ sys.path.insert(0, str(Path(__file__).parent))
 from printers.base import PrintOptions, Printer, PrinterError  # noqa: E402
 from printers.bambu import BambuPrinter  # noqa: E402
 from printers.octoprint import OctoPrintPrinter  # noqa: E402
+from printers.prusalink import PrusaLinkPrinter  # noqa: E402
 
-BACKENDS: dict[str, type[Printer]] = {"bambu": BambuPrinter, "octoprint": OctoPrintPrinter}
+BACKENDS: dict[str, type[Printer]] = {"bambu": BambuPrinter, "octoprint": OctoPrintPrinter,
+                                      "prusalink": PrusaLinkPrinter}
 CONFIG = Path(os.environ.get("PRINTER_MCP_CONFIG", Path(__file__).parent / "config.toml"))
 
 _printers: dict[str, Printer] = {}
 _broken: dict[str, str] = {}      # printer name -> config problem
 _cfg_mtime: float | None = None
 _load_lock = threading.Lock()
-# States in which a new print may start (Bambu gcode_state / OctoPrint state text). Anything else is refused.
-READY_STATES = {"IDLE", "FINISH", "FAILED", "OPERATIONAL"}
+# States in which a new print may start (Bambu gcode_state, OctoPrint state text, PrusaLink state).
+# Anything else is refused.
+READY_STATES = {"IDLE", "FINISH", "FAILED", "OPERATIONAL", "READY", "FINISHED", "STOPPED"}
 
 
 def _load(config_errors: list[str] | None = None) -> dict[str, Printer]:
@@ -148,7 +151,7 @@ def _build_mcp():
 
     @mcp.tool(annotations=reads)
     def printer_status(printer: str | None = None) -> dict[str, Any]:
-        """Current state (IDLE/RUNNING/PAUSE/FINISH/FAILED), job, progress %, minutes left, layer, temps."""
+        """Current state (such as IDLE, RUNNING, PRINTING, PAUSED, FINISH, FAILED), job, progress %, minutes left, layer, temps."""
         return _get(printer).status()
 
     @mcp.tool(annotations=reads)
@@ -202,7 +205,7 @@ def _build_mcp():
 
     @mcp.tool()
     def upload_file(local_path: str, printer: str | None = None, remote_name: str | None = None) -> str:
-        """Upload a local sliced .3mf (Bambu) or .gcode to the printer. Returns the remote file name."""
+        """Upload a local sliced .3mf (Bambu), .gcode, or .bgcode (Prusa) to the printer. Returns the remote file name."""
         return _get(printer).upload(local_path, remote_name)
 
     @mcp.tool(annotations=moves)

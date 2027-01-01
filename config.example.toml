@@ -15,3 +15,12 @@ api_key = "..."          # Application Key: get one with  python server.py --oct
 # fallback_urls = ["http://octopi.local"]   # tried if the main address stops answering
 # filament = { material = "PLA", color = "#FFFFFF" }   # optional, OctoPrint can't detect it
 # OctoPrint camera (optional): snapshot_url = "http://<pi>/webcam/?action=snapshot". Bambu cameras need no setting.
+
+# PrusaLink (Prusa MINI, MK4, XL, CORE One...): turn it on and see the password under Settings > Network > PrusaLink.
+[printers.prusa]
+type = "prusalink"
+url = "http://192.168.1.70"
+password = "..."
+# username = "maker"     # only if yours is different
+# storage = "usb"        # PrusaLink on a Raspberry Pi uses "local"
+# filament = { material = "PLA", color = "#FFFFFF" }   # optional, PrusaLink doesn't report it

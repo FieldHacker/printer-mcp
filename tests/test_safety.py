@@ -88,6 +88,17 @@ class ConfirmTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
         self.assertIn('host = "192.0.2.20"', config.read_text(encoding="utf-8"))
 
+    def test_key_request_before_octoprint_is_set_up(self):
+        import urllib.error
+        from unittest import mock
+        from printers import octoprint
+
+        p = octoprint.OctoPrintPrinter("fake", {"url": "http://192.0.2.1", "api_key": "..."})
+        refused = urllib.error.HTTPError("http://192.0.2.1", 403, "Forbidden", {}, None)
+        with mock.patch.object(octoprint._opener, "open", side_effect=refused):
+            with self.assertRaisesRegex(octoprint.PrinterError, "finish its setup wizard"):
+                p.obtain_app_key(log=lambda _: None)
+
 
 if __name__ == "__main__":
     unittest.main()
